@@ -1,0 +1,8 @@
+## Interface: 16001, 120100, 120105
+## Title: Lost Ghost Alert
+## Notes: Alerts you when an NPC whose name starts with "Lost" (the Duskwood quest ghosts) is nearby.
+## Author: icouldonlygetthisname
+## Version: 1.0.0
+## SavedVariables: LostGhostAlertDB
+
+LostGhostAlert.lua
