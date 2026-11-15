@@ -1,12 +1,12 @@
--- Lost Ghost Alert: warns when an NPC whose name starts with one of the watched
--- prefixes (default "Lost ") shows up on a nameplate, as a vignette, or under the mouse.
+-- Lost Ghost Alert: warns when one of the watched NPCs (the Duskwood "Lost" quest
+-- ghosts) shows up on a nameplate, as a vignette, or under the mouse.
 local ADDON = ...
 
 local DUSKWOOD_MAP_ID = 47
 local REALERT_SECONDS = 120 -- don't re-alert for the same unit within this window
 
 local defaults = {
-	prefixes = { "Lost " },
+	names = { "Lost Watcher", "Lost Knight", "Lost Defender", "Lost Stalker" },
 	anywhere = false, -- false = only alert in Duskwood
 	sound = true,
 	flash = true,
@@ -37,9 +37,8 @@ end
 local function Matches(name)
 	if type(name) ~= "string" or IsSecret(name) then return false end
 	local lower = name:lower()
-	for _, prefix in ipairs(db.prefixes) do
-		local p = prefix:lower()
-		if lower:sub(1, #p) == p then return true end
+	for _, n in ipairs(db.names) do
+		if lower == n:lower() then return true end
 	end
 	return false
 end
@@ -166,6 +165,7 @@ f:SetScript("OnEvent", function(_, event, arg1)
 		if arg1 ~= ADDON then return end
 		LostGhostAlertDB = LostGhostAlertDB or {}
 		db = LostGhostAlertDB
+		db.prefixes = nil -- v1.0.0 matched any "Lost " prefix; now exact names
 		for k, v in pairs(defaults) do
 			if db[k] == nil then db[k] = type(v) == "table" and { unpack(v) } or v end
 		end
@@ -214,11 +214,11 @@ SlashCmdList.LOSTGHOSTALERT = function(input)
 	elseif cmd == "mark" then
 		Toggle("mark", "Skull marker")
 	elseif cmd == "add" and rest ~= "" then
-		table.insert(db.prefixes, rest)
-		Print("Now watching names starting with \"" .. rest .. "\".")
+		table.insert(db.names, rest)
+		Print("Now watching for \"" .. rest .. "\".")
 	elseif cmd == "remove" and rest ~= "" then
-		for i = #db.prefixes, 1, -1 do
-			if db.prefixes[i]:lower() == rest:lower() then table.remove(db.prefixes, i) end
+		for i = #db.names, 1, -1 do
+			if db.names[i]:lower() == rest:lower() then table.remove(db.names, i) end
 		end
 		Print("Removed \"" .. rest .. "\".")
 	elseif cmd == "plates" then
@@ -233,9 +233,9 @@ SlashCmdList.LOSTGHOSTALERT = function(input)
 		wipe(lastAlert)
 		Print("Cleared alert cooldowns.")
 	else
-		Print("watching: " .. table.concat(db.prefixes, ", ") .. (db.anywhere and " (everywhere)" or " (Duskwood only)"))
+		Print("watching: " .. table.concat(db.names, ", ") .. (db.anywhere and " (everywhere)" or " (Duskwood only)"))
 		Print("/lga plates - turn on NPC nameplates (do this once)")
 		Print("/lga test | anywhere | sound | flash | mark | reset")
-		Print("/lga add <name start> | remove <name start>")
+		Print("/lga add <full name> | remove <full name>")
 	end
 end
