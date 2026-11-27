@@ -28,6 +28,8 @@ local ZONES = {
 local defaults = {
 	extra = {}, -- names added with /lga add; watched in every zone above
 	ignore = {}, -- built-in names switched off with /lga remove
+	log = {}, -- investigation log lines, newest last (see /lga log)
+	crier = true, -- alert when the Town Crier speaks in a watched zone
 	anywhere = false, -- false = only alert in the zones above
 	sound = true,
 	flash = true,
@@ -152,11 +154,51 @@ local function RaidWarning(msg)
 	end
 end
 
+---------------------------------------------------------------------------
+-- Investigation log: sightings, NPC speech and quest turn-ins in watched
+-- zones, timestamped, saved in SavedVariables so spawns can be correlated.
+---------------------------------------------------------------------------
+local LOG_MAX = 1000
+
+local function Stamp()
+	local h, m = GetGameTime()
+	return ("%s (server %02d:%02d)"):format(date("%Y-%m-%d %H:%M:%S"), h, m)
+end
+
+local function PlayerCoords()
+	local mapID = C_Map and C_Map.GetBestMapForUnit and C_Map.GetBestMapForUnit("player")
+	local pos = mapID and C_Map.GetPlayerMapPosition(mapID, "player")
+	if not pos then return "?" end
+	local x, y = pos:GetXY()
+	if IsSecret(x) or IsSecret(y) then return "?" end
+	return ("%.1f,%.1f"):format(x * 100, y * 100)
+end
+
+local function Log(kind, text)
+	if not db then return end
+	local zone = CurrentZone()
+	table.insert(db.log, ("%s | %s | %s | %s @ %s"):format(
+		Stamp(), kind, text, zone and zone.zone or (GetRealZoneText() or "?"), PlayerCoords()))
+	while #db.log > LOG_MAX do table.remove(db.log, 1) end
+end
+
+-- Creature GUID: Creature-0-server-instance-zoneUID-npcID-spawnUID
+local function GUIDInfo(guid)
+	if type(guid) ~= "string" or IsSecret(guid) then return "?" end
+	local unitType, _, _, _, _, npcID, spawnUID = strsplit("-", guid)
+	if unitType ~= "Creature" and unitType ~= "Vehicle" then return unitType or "?" end
+	return ("npc %s spawn %s"):format(npcID or "?", spawnUID or "?")
+end
+
 local function Alert(name, key, unit, how)
 	if not key or IsSecret(key) then key = name end
 	local now = GetTime()
 	if lastAlert[key] and now - lastAlert[key] < REALERT_SECONDS then return end
 	lastAlert[key] = now
+
+	if how ~= "test" then
+		Log("SEEN", ("%s (%s, %s)"):format(name, how, GUIDInfo(unit and UnitGUID(unit) or key)))
+	end
 
 	local msg = name .. " is nearby!"
 	RaidWarning(msg)
@@ -210,8 +252,35 @@ f:RegisterEvent("PLAYER_TARGET_CHANGED")
 f:RegisterEvent("VIGNETTE_MINIMAP_UPDATED")
 f:RegisterEvent("VIGNETTES_UPDATED")
 f:RegisterEvent("PLAYER_REGEN_ENABLED")
+f:RegisterEvent("CHAT_MSG_MONSTER_YELL")
+f:RegisterEvent("CHAT_MSG_MONSTER_SAY")
+f:RegisterEvent("CHAT_MSG_MONSTER_EMOTE")
+f:RegisterEvent("CHAT_MSG_RAID_BOSS_EMOTE")
+f:RegisterEvent("QUEST_TURNED_IN")
+f:RegisterEvent("QUEST_ACCEPTED")
 
-f:SetScript("OnEvent", function(_, event, arg1)
+local SPEECH_KIND = {
+	CHAT_MSG_MONSTER_YELL = "YELL", CHAT_MSG_MONSTER_SAY = "SAY",
+	CHAT_MSG_MONSTER_EMOTE = "EMOTE", CHAT_MSG_RAID_BOSS_EMOTE = "EMOTE",
+}
+
+local function OnSpeech(event, text, sender)
+	if not CurrentZone() then return end
+	if type(text) ~= "string" or IsSecret(text) or IsSecret(sender) then return end
+	sender = type(sender) == "string" and sender or "?"
+	Log(SPEECH_KIND[event], sender .. ": " .. text)
+	if db.crier and sender:lower():find("town crier", 1, true) then
+		Print("|cffffd100Town Crier spoke|r - watch for Shadowy Assassins.")
+		if db.sound then PlaySound(SOUNDKIT.READY_CHECK, "Master") end
+	end
+end
+
+local function QuestTitle(questID)
+	local title = C_QuestLog and C_QuestLog.GetTitleForQuestID and C_QuestLog.GetTitleForQuestID(questID)
+	return ("%s (%d)"):format(title or "?", questID)
+end
+
+f:SetScript("OnEvent", function(_, event, arg1, arg2)
 	if event == "ADDON_LOADED" then
 		if arg1 ~= ADDON then return end
 		LostGhostAlertDB = LostGhostAlertDB or {}
@@ -246,6 +315,14 @@ f:SetScript("OnEvent", function(_, event, arg1)
 		if arg1 then CheckVignette(arg1) end
 	elseif event == "PLAYER_REGEN_ENABLED" then
 		if pendingName then SetTargetName(pendingName); pendingName = nil end
+	elseif SPEECH_KIND[event] then
+		OnSpeech(event, arg1, arg2)
+	elseif event == "QUEST_TURNED_IN" or event == "QUEST_ACCEPTED" then
+		-- QUEST_ACCEPTED's payload is (questID) on current clients; older ones sent (logIndex, questID).
+		local questID = (event == "QUEST_ACCEPTED" and arg2) or arg1
+		if type(questID) == "number" and CurrentZone() then
+			Log(event == "QUEST_TURNED_IN" and "TURNIN" or "ACCEPT", QuestTitle(questID))
+		end
 	else -- entering world / zone change / vignettes refreshed
 		ScanAll()
 	end
@@ -419,6 +496,24 @@ SlashCmdList.LOSTGHOSTALERT = function(input)
 		Show("Added (all zones)", db.extra)
 		if #db.ignore > 0 then Print("Switched off: " .. table.concat(db.ignore, ", ")) end
 		Print(db.anywhere and "Alerting in every zone." or "Alerting only in the zones above.")
+	elseif cmd == "crier" then
+		Toggle("crier", "Town Crier alert")
+	elseif cmd == "log" then
+		local n = tonumber(rest) or 20
+		Print(("Last %d of %d log lines:"):format(math.min(n, #db.log), #db.log))
+		for i = math.max(1, #db.log - n + 1), #db.log do print(db.log[i]) end
+	elseif cmd == "clearlog" then
+		wipe(db.log)
+		Print("Log cleared.")
+	elseif cmd == "note" and rest ~= "" then
+		Log("NOTE", rest)
+		Print("Noted.")
+	elseif cmd == "quests" then
+		-- Southshore chain from RXPGuides; only these IDs are known locally.
+		for _, q in ipairs({ { 510, "Foreboding Plans" }, { 511, "Encrypted Letter" } }) do
+			local done = C_QuestLog.IsQuestFlaggedCompleted(q[1])
+			Print(("%s (%d): %s"):format(q[2], q[1], done and "|cff00ff00completed|r" or "|cffff0000not completed|r"))
+		end
 	elseif cmd == "reset" then
 		wipe(lastAlert)
 		Print("Cleared alert cooldowns.")
@@ -426,7 +521,9 @@ SlashCmdList.LOSTGHOSTALERT = function(input)
 		Print("/lga list - show watched NPCs per zone")
 		Print("/lga plates - turn on NPC nameplates (do this once)")
 		Print("/lga where - list spawn points here and waypoint the nearest")
-		Print("/lga test | anywhere | sound | flash | mark | pins | reset")
+		Print("/lga log [n] - show the last n log lines | clearlog | note <text>")
+		Print("/lga quests - check the Southshore quest chain")
+		Print("/lga test | anywhere | sound | flash | mark | pins | crier | reset")
 		Print("/lga add <full name> | remove <full name>")
 	end
 end
