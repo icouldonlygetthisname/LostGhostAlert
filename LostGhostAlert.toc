@@ -1,8 +1,8 @@
 ## Interface: 16001, 120100, 120105
 ## Title: Lost Ghost Alert
-## Notes: Alerts you when Lost Watcher, Lost Knight, Lost Defender or Lost Stalker (Duskwood quest ghosts) is nearby.
+## Notes: Alerts you when hard-to-find quest NPCs are nearby: the Duskwood "Lost" ghosts and Hillsbrad's Shadowy Assassins.
 ## Author: icouldonlygetthisname
-## Version: 1.1.0
+## Version: 1.2.0
 ## SavedVariables: LostGhostAlertDB
 
 LostGhostAlert.lua

@@ -1,16 +1,30 @@
 -- Lost Ghost Alert: warns when one of the watched NPCs (the Duskwood "Lost" quest
--- ghosts) shows up on a nameplate, as a vignette, or under the mouse.
+-- ghosts, Hillsbrad's Shadowy Assassins) shows up on a nameplate, as a vignette,
+-- or under the mouse.
 local ADDON = ...
 
-local DUSKWOOD_MAP_ID = 47
 local REALERT_SECONDS = 120 -- don't re-alert for the same unit within this window
 
+-- Each zone is recognised by map ID (retail and classic IDs; Forever's are
+-- unverified) or by its English zone name as a fallback.
+local ZONES = {
+	{
+		zone = "Duskwood", mapIDs = { [47] = true, [1431] = true },
+		names = { "Lost Watcher", "Lost Knight", "Lost Defender", "Lost Stalker" },
+	},
+	{
+		zone = "Hillsbrad Foothills", mapIDs = { [25] = true, [1424] = true },
+		names = { "Shadowy Assassin" },
+	},
+}
+
 local defaults = {
-	names = { "Lost Watcher", "Lost Knight", "Lost Defender", "Lost Stalker" },
-	anywhere = false, -- false = only alert in Duskwood
+	extra = {}, -- names added with /lga add; watched in every zone above
+	ignore = {}, -- built-in names switched off with /lga remove
+	anywhere = false, -- false = only alert in the zones above
 	sound = true,
 	flash = true,
-	mark = true, -- put a skull on the ghost
+	mark = true, -- put a skull on the NPC
 }
 
 local db
@@ -24,23 +38,38 @@ local function IsSecret(v)
 	return issecretvalue and issecretvalue(v)
 end
 
-local function InDuskwood()
+local function CurrentZone()
 	local mapID = C_Map and C_Map.GetBestMapForUnit and C_Map.GetBestMapForUnit("player")
-	if mapID == DUSKWOOD_MAP_ID then return true end
-	return GetRealZoneText and GetRealZoneText() == "Duskwood"
+	local zoneText = GetRealZoneText and GetRealZoneText()
+	for _, z in ipairs(ZONES) do
+		if (mapID and z.mapIDs[mapID]) or zoneText == z.zone then return z end
+	end
 end
 
 local function ZoneOK()
-	return db.anywhere or InDuskwood()
+	return db.anywhere or CurrentZone() ~= nil
+end
+
+local function InList(lower, list)
+	for _, n in ipairs(list) do
+		if lower == n:lower() then return true end
+	end
+	return false
 end
 
 local function Matches(name)
 	if type(name) ~= "string" or IsSecret(name) then return false end
 	local lower = name:lower()
-	for _, n in ipairs(db.names) do
-		if lower == n:lower() then return true end
+	if InList(lower, db.ignore) then return false end
+	if InList(lower, db.extra) then return true end
+	if db.anywhere then
+		for _, z in ipairs(ZONES) do
+			if InList(lower, z.names) then return true end
+		end
+		return false
 	end
-	return false
+	local z = CurrentZone()
+	return z ~= nil and InList(lower, z.names)
 end
 
 ---------------------------------------------------------------------------
@@ -85,7 +114,10 @@ local function SetTargetName(name)
 	if InCombatLockdown() then
 		pendingName = name
 	else
-		targetBtn:SetAttribute("macrotext", "/targetexact " .. name)
+		-- SetRaidTarget is protected, so the skull goes on via the macro (hardware click).
+		local macro = "/targetexact " .. name
+		if db and db.mark then macro = macro .. "\n/tm 8" end
+		targetBtn:SetAttribute("macrotext", macro)
 	end
 end
 
@@ -112,10 +144,6 @@ local function Alert(name, key, unit, how)
 
 	if db.sound then PlaySound(SOUNDKIT.RAID_WARNING, "Master") end
 	if db.flash and FlashClientIcon then FlashClientIcon() end
-	if db.mark and unit and SetRaidTarget then
-		local idx = GetRaidTargetIndex and GetRaidTargetIndex(unit)
-		if not idx or IsSecret(idx) then pcall(SetRaidTarget, unit, 8) end
-	end
 end
 
 local function CheckUnit(unit, how)
@@ -169,6 +197,17 @@ f:SetScript("OnEvent", function(_, event, arg1)
 		for k, v in pairs(defaults) do
 			if db[k] == nil then db[k] = type(v) == "table" and { unpack(v) } or v end
 		end
+		-- v1.1.0 kept one flat name list; keep only the names the user added.
+		if db.names then
+			for _, n in ipairs(db.names) do
+				local builtIn = false
+				for _, z in ipairs(ZONES) do
+					if InList(n:lower(), z.names) then builtIn = true end
+				end
+				if not builtIn and not InList(n:lower(), db.extra) then table.insert(db.extra, n) end
+			end
+			db.names = nil
+		end
 		f:UnregisterEvent("ADDON_LOADED")
 		return
 	end
@@ -206,7 +245,7 @@ SlashCmdList.LOSTGHOSTALERT = function(input)
 	local cmd, rest = (input or ""):match("^%s*(%S*)%s*(.-)%s*$")
 	cmd = cmd:lower()
 	if cmd == "anywhere" then
-		Toggle("anywhere", "Alert outside Duskwood")
+		Toggle("anywhere", "Alert in every zone")
 	elseif cmd == "sound" then
 		Toggle("sound", "Sound")
 	elseif cmd == "flash" then
@@ -214,26 +253,46 @@ SlashCmdList.LOSTGHOSTALERT = function(input)
 	elseif cmd == "mark" then
 		Toggle("mark", "Skull marker")
 	elseif cmd == "add" and rest ~= "" then
-		table.insert(db.names, rest)
+		local lower = rest:lower()
+		for i = #db.ignore, 1, -1 do
+			if db.ignore[i]:lower() == lower then table.remove(db.ignore, i) end
+		end
+		if not InList(lower, db.extra) then table.insert(db.extra, rest) end
 		Print("Now watching for \"" .. rest .. "\".")
 	elseif cmd == "remove" and rest ~= "" then
-		for i = #db.names, 1, -1 do
-			if db.names[i]:lower() == rest:lower() then table.remove(db.names, i) end
+		local lower = rest:lower()
+		for i = #db.extra, 1, -1 do
+			if db.extra[i]:lower() == lower then table.remove(db.extra, i) end
 		end
-		Print("Removed \"" .. rest .. "\".")
+		for _, z in ipairs(ZONES) do
+			if InList(lower, z.names) and not InList(lower, db.ignore) then table.insert(db.ignore, rest) end
+		end
+		Print("Stopped watching for \"" .. rest .. "\".")
 	elseif cmd == "plates" then
 		if InCombatLockdown() then Print("Can't change nameplate settings in combat.") return end
 		SetCVar("nameplateShowFriendlyNpcs", 1)
 		SetCVar("nameplateShowAll", 1)
 		SetCVar("nameplateShowEnemies", 1)
-		Print("Turned on enemy and friendly NPC nameplates (needed to spot ghosts at range).")
+		Print("Turned on enemy and friendly NPC nameplates (needed to spot NPCs at range).")
 	elseif cmd == "test" then
 		Alert("Lost Test Ghost", "test" .. GetTime(), nil, "test")
+	elseif cmd == "list" then
+		local function Show(label, list)
+			local shown = {}
+			for _, n in ipairs(list) do
+				if not InList(n:lower(), db.ignore) then table.insert(shown, n) end
+			end
+			Print(label .. ": " .. (#shown > 0 and table.concat(shown, ", ") or "(none)"))
+		end
+		for _, z in ipairs(ZONES) do Show(z.zone, z.names) end
+		Show("Added (all zones)", db.extra)
+		if #db.ignore > 0 then Print("Switched off: " .. table.concat(db.ignore, ", ")) end
+		Print(db.anywhere and "Alerting in every zone." or "Alerting only in the zones above.")
 	elseif cmd == "reset" then
 		wipe(lastAlert)
 		Print("Cleared alert cooldowns.")
 	else
-		Print("watching: " .. table.concat(db.names, ", ") .. (db.anywhere and " (everywhere)" or " (Duskwood only)"))
+		Print("/lga list - show watched NPCs per zone")
 		Print("/lga plates - turn on NPC nameplates (do this once)")
 		Print("/lga test | anywhere | sound | flash | mark | reset")
 		Print("/lga add <full name> | remove <full name>")
