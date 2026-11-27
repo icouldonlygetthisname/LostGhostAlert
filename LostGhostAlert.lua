@@ -15,6 +15,13 @@ local ZONES = {
 	{
 		zone = "Hillsbrad Foothills", mapIDs = { [25] = true, [1424] = true },
 		names = { "Shadowy Assassin" },
+		-- Spawn points from RXPGuides' Forever dangerous-mob data (stealthed, lvl 37-38).
+		spots = {
+			{ x = 49.0, y = 55.2, label = "Shadowy Assassin" },
+			{ x = 52.2, y = 56.0, label = "Shadowy Assassin" },
+			{ x = 51.6, y = 62.4, label = "Shadowy Assassin" },
+			{ x = 49.4, y = 59.0, label = "Shadowy Assassin" },
+		},
 	},
 }
 
@@ -25,6 +32,7 @@ local defaults = {
 	sound = true,
 	flash = true,
 	mark = true, -- put a skull on the NPC
+	pins = true, -- show known spawn points on the world map
 }
 
 local db
@@ -38,11 +46,26 @@ local function IsSecret(v)
 	return issecretvalue and issecretvalue(v)
 end
 
+local function ZoneForMap(mapID)
+	if not mapID then return end
+	for _, z in ipairs(ZONES) do
+		if z.mapIDs[mapID] then return z end
+	end
+	local info = C_Map and C_Map.GetMapInfo and C_Map.GetMapInfo(mapID)
+	if info and info.mapType == Enum.UIMapType.Zone then
+		for _, z in ipairs(ZONES) do
+			if info.name == z.zone then return z end
+		end
+	end
+end
+
 local function CurrentZone()
 	local mapID = C_Map and C_Map.GetBestMapForUnit and C_Map.GetBestMapForUnit("player")
+	local z = ZoneForMap(mapID)
+	if z then return z end
 	local zoneText = GetRealZoneText and GetRealZoneText()
-	for _, z in ipairs(ZONES) do
-		if (mapID and z.mapIDs[mapID]) or zoneText == z.zone then return z end
+	for _, zz in ipairs(ZONES) do
+		if zoneText == zz.zone then return zz end
 	end
 end
 
@@ -232,6 +255,109 @@ end)
 C_Timer.NewTicker(3, function() if db then ScanAll() end end)
 
 ---------------------------------------------------------------------------
+-- World map pins for known spawn points
+---------------------------------------------------------------------------
+local PIN_TEMPLATE = "LostGhostAlertSpotPinTemplate"
+
+-- Mixin for the XML pin template (LostGhostAlert.xml).
+LostGhostAlertSpotPinMixin = CreateFromMixins(MapCanvasPinMixin)
+
+function LostGhostAlertSpotPinMixin:OnLoad()
+	self:UseFrameLevelType("PIN_FRAME_LEVEL_VIGNETTE")
+	self:SetScalingLimits(1, 1.0, 1.4)
+end
+
+function LostGhostAlertSpotPinMixin:OnAcquired(spot)
+	self.spot = spot
+	self:SetPosition(spot.x / 100, spot.y / 100)
+end
+
+function LostGhostAlertSpotPinMixin:OnMouseEnter()
+	GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
+	GameTooltip:SetText(self.spot.label)
+	GameTooltip:AddLine(("Spawn point %.1f, %.1f"):format(self.spot.x, self.spot.y), 1, 1, 1)
+	GameTooltip:AddLine("Lost Ghost Alert", 0.5, 0.8, 1)
+	GameTooltip:Show()
+end
+
+function LostGhostAlertSpotPinMixin:OnMouseLeave()
+	GameTooltip:Hide()
+end
+
+-- Protected in combat; the pins don't take clicks, so skip it (see workspace CLAUDE.md).
+function LostGhostAlertSpotPinMixin:SetPassThroughButtons() end
+
+local spotProvider = CreateFromMixins(MapCanvasDataProviderMixin)
+
+function spotProvider:RemoveAllData()
+	self:GetMap():RemoveAllPinsByTemplate(PIN_TEMPLATE)
+end
+
+function spotProvider:RefreshAllData()
+	self:RemoveAllData()
+	if not (db and db.pins) then return end
+	local z = ZoneForMap(self:GetMap():GetMapID())
+	if not (z and z.spots) then return end
+	for _, spot in ipairs(z.spots) do
+		if not InList(spot.label:lower(), db.ignore) then
+			self:GetMap():AcquirePin(PIN_TEMPLATE, spot)
+		end
+	end
+end
+
+local function AttachToWorldMap()
+	if WorldMapFrame and WorldMapFrame.AddDataProvider and not spotProvider.attached then
+		WorldMapFrame:AddDataProvider(spotProvider)
+		spotProvider.attached = true
+	end
+end
+AttachToWorldMap()
+if not spotProvider.attached then
+	local loader = CreateFrame("Frame")
+	loader:RegisterEvent("ADDON_LOADED")
+	loader:SetScript("OnEvent", function(self, _, name)
+		if name == "Blizzard_WorldMap" then
+			AttachToWorldMap()
+			self:UnregisterAllEvents()
+		end
+	end)
+end
+
+local function RefreshPins()
+	if spotProvider.attached and spotProvider:GetMap() then spotProvider:RefreshAllData() end
+end
+
+-- Waypoint to the nearest known spawn point in the current zone.
+local function WaypointNearest()
+	local z = CurrentZone()
+	if not (z and z.spots) then
+		Print("No known spawn points for this zone.")
+		return
+	end
+	for _, s in ipairs(z.spots) do
+		Print(("%s: %.1f, %.1f"):format(s.label, s.x, s.y))
+	end
+	local mapID = C_Map.GetBestMapForUnit("player")
+	local pos = mapID and C_Map.GetPlayerMapPosition(mapID, "player")
+	if not pos then return end
+	local px, py = pos:GetXY()
+	if IsSecret(px) or IsSecret(py) then return end
+	local best, bestDist
+	for _, s in ipairs(z.spots) do
+		local dx, dy = s.x / 100 - px, s.y / 100 - py
+		local d = dx * dx + dy * dy
+		if not bestDist or d < bestDist then best, bestDist = s, d end
+	end
+	if best and C_Map.CanSetUserWaypointOnMap and C_Map.CanSetUserWaypointOnMap(mapID) and UiMapPoint then
+		C_Map.SetUserWaypoint(UiMapPoint.CreateFromCoordinates(mapID, best.x / 100, best.y / 100))
+		if C_SuperTrack and C_SuperTrack.SetSuperTrackedUserWaypoint then
+			C_SuperTrack.SetSuperTrackedUserWaypoint(true)
+		end
+		Print(("Waypoint set to the nearest one: %.1f, %.1f"):format(best.x, best.y))
+	end
+end
+
+---------------------------------------------------------------------------
 -- Slash commands
 ---------------------------------------------------------------------------
 local function Toggle(key, label)
@@ -252,6 +378,11 @@ SlashCmdList.LOSTGHOSTALERT = function(input)
 		Toggle("flash", "Taskbar flash")
 	elseif cmd == "mark" then
 		Toggle("mark", "Skull marker")
+	elseif cmd == "pins" then
+		Toggle("pins", "World map spawn pins")
+		RefreshPins()
+	elseif cmd == "where" then
+		WaypointNearest()
 	elseif cmd == "add" and rest ~= "" then
 		local lower = rest:lower()
 		for i = #db.ignore, 1, -1 do
@@ -294,7 +425,8 @@ SlashCmdList.LOSTGHOSTALERT = function(input)
 	else
 		Print("/lga list - show watched NPCs per zone")
 		Print("/lga plates - turn on NPC nameplates (do this once)")
-		Print("/lga test | anywhere | sound | flash | mark | reset")
+		Print("/lga where - list spawn points here and waypoint the nearest")
+		Print("/lga test | anywhere | sound | flash | mark | pins | reset")
 		Print("/lga add <full name> | remove <full name>")
 	end
 end

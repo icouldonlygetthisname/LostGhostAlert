@@ -1,0 +1,13 @@
+<Ui xmlns="http://www.blizzard.com/wow/ui/">
+	<!-- World map pin for a known spawn point; mixin is in LostGhostAlert.lua.
+	     No <Scripts>: the map canvas calls OnLoad itself and asserts if OnEnter/OnLeave
+	     are set, wiring them to the mixin's OnMouseEnter/OnMouseLeave instead. -->
+	<Frame name="LostGhostAlertSpotPinTemplate" mixin="LostGhostAlertSpotPinMixin" virtual="true" enableMouseMotion="true">
+		<Size x="18" y="18"/>
+		<Layers>
+			<Layer level="OVERLAY">
+				<Texture parentKey="Icon" file="Interface\TargetingFrame\UI-RaidTargetingIcon_8" setAllPoints="true"/>
+			</Layer>
+		</Layers>
+	</Frame>
+</Ui>
