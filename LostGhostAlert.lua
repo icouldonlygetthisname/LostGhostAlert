@@ -29,7 +29,7 @@ local defaults = {
 	extra = {}, -- names added with /lga add; watched in every zone above
 	ignore = {}, -- built-in names switched off with /lga remove
 	log = {}, -- investigation log lines, newest last (see /lga log)
-	crier = true, -- alert when the Town Crier speaks in a watched zone
+	crierAlert = false, -- alert when the Town Crier speaks in Hillsbrad (off unless /lga crier)
 	anywhere = false, -- false = only alert in the zones above
 	sound = true,
 	flash = true,
@@ -269,7 +269,7 @@ local function OnSpeech(event, text, sender)
 	if type(text) ~= "string" or IsSecret(text) or IsSecret(sender) then return end
 	sender = type(sender) == "string" and sender or "?"
 	Log(SPEECH_KIND[event], sender .. ": " .. text)
-	if db.crier and sender:lower():find("town crier", 1, true) then
+	if db.crierAlert and CurrentZone().zone == "Hillsbrad Foothills" and sender:lower():find("town crier", 1, true) then
 		Print("|cffffd100Town Crier spoke|r - watch for Shadowy Assassins.")
 		if db.sound then PlaySound(SOUNDKIT.READY_CHECK, "Master") end
 	end
@@ -286,6 +286,7 @@ f:SetScript("OnEvent", function(_, event, arg1, arg2)
 		LostGhostAlertDB = LostGhostAlertDB or {}
 		db = LostGhostAlertDB
 		db.prefixes = nil -- v1.0.0 matched any "Lost " prefix; now exact names
+		db.crier = nil -- replaced by crierAlert, which defaults to off
 		for k, v in pairs(defaults) do
 			if db[k] == nil then db[k] = type(v) == "table" and { unpack(v) } or v end
 		end
@@ -497,7 +498,7 @@ SlashCmdList.LOSTGHOSTALERT = function(input)
 		if #db.ignore > 0 then Print("Switched off: " .. table.concat(db.ignore, ", ")) end
 		Print(db.anywhere and "Alerting in every zone." or "Alerting only in the zones above.")
 	elseif cmd == "crier" then
-		Toggle("crier", "Town Crier alert")
+		Toggle("crierAlert", "Town Crier alert (Hillsbrad only)")
 	elseif cmd == "log" then
 		local n = tonumber(rest) or 20
 		Print(("Last %d of %d log lines:"):format(math.min(n, #db.log), #db.log))

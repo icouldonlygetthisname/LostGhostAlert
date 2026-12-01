@@ -2,7 +2,7 @@
 ## Title: Lost Ghost Alert
 ## Notes: Alerts you when hard-to-find quest NPCs are nearby: the Duskwood "Lost" ghosts and Hillsbrad's Shadowy Assassins.
 ## Author: icouldonlygetthisname
-## Version: 1.3.0
+## Version: 1.4.1
 ## SavedVariables: LostGhostAlertDB
 
 LostGhostAlert.lua
