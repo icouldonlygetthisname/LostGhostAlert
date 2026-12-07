@@ -1,8 +1,8 @@
 ## Interface: 16001, 120100, 120105
 ## Title: Lost Ghost Alert
-## Notes: Alerts you when hard-to-find quest NPCs are nearby: the Duskwood "Lost" ghosts and Hillsbrad's Shadowy Assassins.
+## Notes: Alerts you when hard-to-find quest NPCs are nearby: the Duskwood "Lost" ghosts, Hillsbrad's Shadowy Assassins and Riverglades' Ghostmaw.
 ## Author: icouldonlygetthisname
-## Version: 1.4.1
+## Version: 1.5.0
 ## SavedVariables: LostGhostAlertDB
 
 LostGhostAlert.lua

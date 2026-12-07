@@ -1,5 +1,5 @@
 -- Lost Ghost Alert: warns when one of the watched NPCs (the Duskwood "Lost" quest
--- ghosts, Hillsbrad's Shadowy Assassins) shows up on a nameplate, as a vignette,
+-- ghosts, Hillsbrad's Shadowy Assassins, Riverglades' Ghostmaw) shows up on a nameplate, as a vignette,
 -- or under the mouse.
 local ADDON = ...
 
@@ -21,6 +21,14 @@ local ZONES = {
 			{ x = 52.2, y = 56.0, label = "Shadowy Assassin" },
 			{ x = 51.6, y = 62.4, label = "Shadowy Assassin" },
 			{ x = 49.4, y = 59.0, label = "Shadowy Assassin" },
+		},
+	},
+	{
+		zone = "Riverglades", mapIDs = { [2548] = true }, -- WoW Forever zone
+		names = { "Ghostmaw" },
+		-- Elite crocolisk (lvl 42, "WANTED: Ghostmaw"); spot from OneForAll's tame data.
+		spots = {
+			{ x = 52.0, y = 54.1, label = "Ghostmaw" },
 		},
 	},
 }
